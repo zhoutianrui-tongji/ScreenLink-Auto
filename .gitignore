@@ -1,0 +1,13 @@
+.DS_Store
+**/work/
+*.app/
+*.exe
+*.key
+*.log
+*.sqlite*
+mac.txt
+uu-window.bin
+*.previous
+*.pdb
+.env*
+zig-cache/
