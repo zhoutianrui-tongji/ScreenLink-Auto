@@ -150,7 +150,7 @@ final class Session:NSObject,SCStreamOutput,SCStreamDelegate {
    if HMAC<SHA256>.isValidAuthenticationCode(data,authenticating:s.challenge+Data([85,49]),using:key){
     guard let u=VideoDatagrams(s.conn.fd,Data(s.challenge.prefix(8))) else{s.close();return}
     s.udp=u
-   }else if !HMAC<SHA256>.isValidAuthenticationCode(data,authenticating:s.challenge+Data([84,49]),using:key){s.close();return}
+   }else if !HMAC<SHA256>.isValidAuthenticationCode(data,authenticating:s.challenge+Data([84,49]),using:key){s.close("请确认 Windows 已升级到 3.1 并使用同一配对文件");return}
    s.active=true
    s.control()
    let poll=DispatchSource.makeTimerSource(queue:queue);s.pathTimer=poll

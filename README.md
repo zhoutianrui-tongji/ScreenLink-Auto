@@ -1,14 +1,16 @@
-# ScreenLink Auto 3.1.0
+# ScreenLink Auto 3.1.1
 
 用 Windows 上的 UU 远程操作 Mac，另由 ScreenLink 在全屏时显示外接主屏的 2560 × 1440 画面。目标帧率上限 60 FPS，静止画面不强制补帧。项目独立运行，不修改 UU 或 Clash。仅用于你有权控制和共享的设备。
 
 **3.1 只在确认 Tailscale 直连后发送视频。两端都要更新。** 旧版配对文件可复用。失去直连或检查失败时会停止高清，UU 原生连接仍独立运行。保护范围与限制见 [直连保护](#直连保护)。
 
+Mac 3.1.1 与 Windows 3.1.0 配套使用。若默认路由是虚拟网卡，必须额外确认实际探测走物理网卡。接口计数属于进程级观测，无法精确归属每个数据包。
+
 ## 下载
 
 | 文件 | 用途 |
 | --- | --- |
-| [Mac 安装包](downloads/ScreenLink-3.1.0-Mac-arm64.zip) | Apple Silicon，菜单栏 SL |
+| [Mac 安装包](downloads/ScreenLink-3.1.1-Mac-arm64.zip) | Apple Silicon，菜单栏 SL |
 | [Windows 安装及更新包](downloads/ScreenLink-3.1.0-Windows.zip) | Windows 10/11 x64，支持兼容绘制 |
 | [键盘和鼠标侧键助手](downloads/Input-Helpers.zip) | 选装，macOS 源码及安装、管理脚本 |
 | [SHA-256 校验值](downloads/SHA256.txt) | 确认压缩包完整性 |
@@ -17,7 +19,7 @@
 
 ## 从 3.0 升级
 
-1. 保持 UU 窗口模式。退出 Windows 托盘旧版 ScreenLink。Mac 端若已安装 3.1.0，跳到第 3 步。
+1. 保持 UU 窗口模式。退出 Windows 托盘旧版 ScreenLink。Mac 端若已安装 3.1.1，跳到第 3 步。
 2. 从 SL 菜单退出旧版，解压 Mac 包后运行 Install.command。默认安装到 ~/Applications 并设置登录启动。更新签名后可能需要在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」重新开启 ScreenLinkAuto，并按提示重新打开应用。
 3. 完整解压 Windows 包，双击 Update.cmd。保留配对密钥、Mac 地址和窗口绑定。不要把旧版覆盖回去，旧版不具备直连保护。
 4. Mac 菜单 SL 点「恢复」。Windows 进入 UU 全屏。若 Windows 显示保护暂停，先确认网络，再点托盘「恢复高清」。恢复会重新检查路径。
@@ -46,7 +48,7 @@
 
 ## 直连保护
 
-- Mac 只监听自己的 Tailscale IPv4 地址，端口 48726。先核对已配对来源和挑战应答，再核对在线设备 ID、当前端点、内外路由、直连探测及 Clash Verge 的本地连接表。检测到 ScreenLink 或 Tailscale 经 Clash、目标地址或视频端口命中、检查失败时均停止高清。即使 Clash 判定 DIRECT，也保守暂停。
+- Mac 只监听自己的 Tailscale IPv4 地址，端口 48726。先核对已配对来源和挑战应答，再核对在线设备 ID、当前端点、内部路由、直连探测时 Tailscale UDP 套接字实际发送增量所在的物理接口、该接口到对端的可达性及 Clash Verge 的本地连接表。检测到 ScreenLink 或 Tailscale 经 Clash、目标地址或视频端口命中、检查失败时均停止高清。即使 Clash 判定 DIRECT，也保守暂停。
 - Mac 活动期间每约 700 毫秒复查。发送许可从本轮检查开始计最多 1.8 秒，TCP 写入和 UDP 分片都检查有效期。网络路径变化也会停止。Mac 保护触发后会记住暂停，需手动恢复。
 - Windows 自动识别唯一在线 Tailscale IPv4 网卡，使用 Tailscale 自带 ping 检查当前 Mac 的直连端点，并要求到该端点走硬件以太网或 Wi-Fi。约每 850 毫秒重查，超时或失败会退出覆盖并暂停。Windows 不读取 Clash 规则或连接表。
 - 拒绝 DERP、Peer Relay、无法识别的 IPv6 外部端点和不符合检查条件的虚拟网卡。直连尚未建立时可先用 Tailscale 自带 ping 测试，确认 direct 后手动恢复。任何时候都不需要改 Clash 分流。
