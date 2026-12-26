@@ -5,6 +5,7 @@
 struct Reassembly {
  static constexpr unsigned M=1160,Max=8388608;
  uint32_t id=0,size=0,count=0,got=0;
+ unsigned group=8;
  unsigned char *buf=nullptr,*parity=nullptr;
  unsigned char present[7240]={},fec[905]={};
  ~Reassembly(){clear();}
@@ -15,10 +16,10 @@ struct Reassembly {
   if(n<20||n>M+20)return false;
   unsigned seq=num(p+8),len=num(p+12),ix=(p[16]<<8)|p[17];
   if(!seq||len>Max)return false;
-  unsigned total=(len+M-1)/M,groups=(total+7)/8;
-  bool extra=ix>=32768;unsigned group=extra?ix-32768:ix/8;
+  unsigned total=(len+M-1)/M,groups=(total+group-1)/group;
+  bool extra=ix>=32768;unsigned g=extra?ix-32768:ix/group;
   if(!len){if(n!=20||ix)return false;}
-  else if(extra?(group>=groups||n!=M+20):(ix>=total||n!=20+(ix==total-1?len-ix*M:M)))return false;
+  else if(extra?(g>=groups||n!=M+20):(ix>=total||n!=20+(ix==total-1?len-ix*M:M)))return false;
   if(seq!=id){
    clear();count=total;size=len;
    if(total){
@@ -30,13 +31,13 @@ struct Reassembly {
   }
   if(len!=size)return false;
   if(complete())return true;
-  if(extra){memcpy(parity+group*M,p+20,M);fec[group]=1;}
+  if(extra){memcpy(parity+g*M,p+20,M);fec[g]=1;}
   else if(!present[ix]){memcpy(buf+ix*M,p+20,n-20);present[ix]=1;got++;}
-  if(fec[group]){
-   unsigned a=group*8,b=count<a+8?count:a+8,lost=b;
+  if(fec[g]){
+   unsigned a=g*group,b=count<a+group?count:a+group,lost=b;
    for(unsigned i=a;i<b;i++)if(!present[i]){if(lost!=b)return true;lost=i;}
    if(lost!=b){
-    auto d=buf+lost*M;memcpy(d,parity+group*M,M);
+    auto d=buf+lost*M;memcpy(d,parity+g*M,M);
     for(unsigned i=a;i<b;i++)if(i!=lost)for(unsigned k=0;k<M;k++)d[k]^=buf[i*M+k];
     present[lost]=1;got++;repairs++;
    }

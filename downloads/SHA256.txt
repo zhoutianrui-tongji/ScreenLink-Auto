@@ -1,3 +1,3 @@
 SHA2-256(Input-Helpers.zip)= 2e0d2f2721bd348636999df0a24acb1caeb2520a267726d85ada7cd6f4a26ea4
-SHA2-256(ScreenLink-3.1.0-Windows.zip)= d1468bc8d87fa4e7bea35ec26fd39ebf8123c8d0da073e9468b606a9d2c394a5
-SHA2-256(ScreenLink-3.1.1-Mac-arm64.zip)= 2e7904261f33c5256f8ed73fee293b3172b9a892bba01115729cd828346c28c8
+SHA2-256(ScreenLink-3.2.0-Windows.zip)= eeabc553ff17cfedf31bd3ffc416eb9fb6847e8d3a4cc996e901987053266af2
+SHA2-256(ScreenLink-3.3.0-Mac-arm64.zip)= 395326f3ea75d83ded1b31e408f1415a398d3aa17ab3bf543bd99baff3a7385a

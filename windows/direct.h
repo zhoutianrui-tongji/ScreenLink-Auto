@@ -33,7 +33,7 @@ static bool directProbe(){
  BOOL ok=CreateProcessW(exe,cmd,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi);
  CloseHandle(wr);if(!ok){CloseHandle(rd);return false;}
  DWORD code=1;
- if(WaitForSingleObject(pi.hProcess,1550)==WAIT_OBJECT_0)GetExitCodeProcess(pi.hProcess,&code);
+ if(WaitForSingleObject(pi.hProcess,2500)==WAIT_OBJECT_0)GetExitCodeProcess(pi.hProcess,&code);
  else TerminateProcess(pi.hProcess,1);
  CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
  char buf[4096]={};DWORD got=0;
@@ -57,12 +57,12 @@ static DWORD WINAPI verifyDirect(void*){
 static bool permitted(){
  static ULONGLONG nextProbe;
  ULONGLONG now=GetTickCount64();
- if(guardState==1&&now-lastOK>2300)guardState=-1;
+ if(guardState==1&&now-lastOK>4000)guardState=-1;
  if(guardState<0){paused=TRUE;return false;}
  if(now>=nextProbe&&!InterlockedCompareExchange(&probeBusy,1,0)){
-  nextProbe=now+850;
+  nextProbe=now+1500;
   HANDLE h=CreateThread(NULL,0,verifyDirect,NULL,0,NULL);
   if(h)CloseHandle(h);else{probeBusy=0;guardState=-1;return false;}
  }
- return guardState==1&&now-lastOK<=2300;
+ return guardState==1&&now-lastOK<=4000;
 }

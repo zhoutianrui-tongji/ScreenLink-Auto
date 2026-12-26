@@ -6,8 +6,8 @@ cat > "$A/Info.plist" <<'PL'
 <key>CFBundleIdentifier</key><string>local.sky.ScreenLinkAuto</string>
 <key>CFBundleExecutable</key><string>ScreenLinkAuto</string>
 <key>CFBundleName</key><string>ScreenLinkAuto</string>
-<key>CFBundleShortVersionString</key><string>3.1.1</string>
-<key>CFBundleVersion</key><string>8</string>
+<key>CFBundleShortVersionString</key><string>3.3.0</string>
+<key>CFBundleVersion</key><string>13</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 <key>NSScreenCaptureUsageDescription</key><string>仅在已配对的 Windows 请求高清画面时共享外接主屏。</string>

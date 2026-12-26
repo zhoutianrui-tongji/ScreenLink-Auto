@@ -5,10 +5,12 @@ static volatile LONG manualTCP;
 struct Udp {
  SOCKET fd=INVALID_SOCKET;
  BYTE tag[8]={};
- Reassembly slots[8];
+ Reassembly slots[32];
  unsigned next=1,highest=0,repairs=0,losses=0,burst=0;
  ULONGLONG lossWindow=0;
- ULONGLONG gap=0,last=0,begin=0,lastRequest=0;
+ ULONGLONG gap=0,last=0,begin=0,lastRequest=0,lastFeedback=0,lastLossAt=0;
+ unsigned lastLossCount=0;int fbLevel=0;
+ Udp(){for(auto &s:slots)s.group=4;}
  ~Udp(){if(fd!=INVALID_SOCKET)closesocket(fd);}
  bool setup(SOCKET tcp,const BYTE *challenge){
   sockaddr_in local={};int n=sizeof(local);
@@ -26,7 +28,14 @@ struct Udp {
  bool readFrame(SOCKET tcp,LONG g,BYTE *out,DWORD &size,bool &resync,DWORD &start){
   while(generation==g){
    auto now=GetTickCount64();
-   Reassembly &cur=slots[next%8];
+   if(now-lastFeedback>=1000){
+    lastFeedback=now;
+    unsigned d=losses-lastLossCount;lastLossCount=losses;
+    if(d)lastLossAt=now;
+    int want=d>=3?2:(d>=1?1:(fbLevel>0&&now-lastLossAt>=3000?0:fbLevel));
+    if(want!=fbLevel){char fb=(char)want;if(send(tcp,&fb,1,0)!=1)return false;fbLevel=want;}
+   }
+   Reassembly &cur=slots[next%32];
    if(cur.id==next&&cur.complete()){
     size=cur.size;if(size)memcpy(out,cur.buf,size);
     cur.clear();next++;gap=0;return true;
@@ -34,9 +43,9 @@ struct Udp {
    if(now-last>1800||burst>=6||(resync&&GetTickCount()-start>1200))return false;
    if(highest>next){
     if(!gap)gap=now;
-    if(highest-next>=4||now-gap>=24){
+    if(highest-next>=4||now-gap>=12){
      if(!resync){start=GetTickCount();resync=true;}
-     if(now-lastRequest>180){if(send(tcp,"K",1,0)!=1)return false;lastRequest=now;}
+     if(now-lastRequest>80){if(send(tcp,"K",1,0)!=1)return false;lastRequest=now;}
      if(now-lossWindow>3000){lossWindow=now;burst=0;}burst++;cur.clear();next++;lossTotal=++losses;gap=0;continue;
     }
    }
@@ -49,8 +58,8 @@ struct Udp {
    if(n<20||memcmp(tag,p,8))continue;
    unsigned seq=Reassembly::num(p+8);
    if(seq<next)continue;
-   if(seq-next>=8)return false;
-   if(!slots[seq%8].put(p,n,repairs))continue;
+   if(seq-next>=32)return false;
+   if(!slots[seq%32].put(p,n,repairs))continue;
    last=GetTickCount64();if(seq>highest)highest=seq;repairsTotal=repairs;
   }
   return false;

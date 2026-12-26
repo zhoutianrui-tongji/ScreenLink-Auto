@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 int main(){
- Reassembly r;unsigned fixes=0,frames=0;
+ Reassembly r;r.group=4;unsigned fixes=0,frames=0;
  unsigned char p[1180];
  while(fread(p,1,sizeof p,stdin)==sizeof p){
   unsigned n=(p[18]<<8)+p[19];assert(r.put(p,n,fixes));

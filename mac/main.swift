@@ -19,6 +19,18 @@ func display(_ text:String,_ live:Bool=false){
   message=text;status.button?.title=live ? "● 2K":"SL";status.button?.toolTip=text
  }
 }
+let diagQueue=DispatchQueue(label:"diag")
+func diag(_ text:String){
+ diagQueue.async{
+  let f=base.appendingPathComponent("diag.log")
+  let line=String(format:"%.3f ",Date().timeIntervalSince1970)+text+"\n"
+  if let a=try? FileManager.default.attributesOfItem(atPath:f.path),let n=a[.size] as? Int,n>524288{
+   try? FileManager.default.removeItem(at:f)
+  }
+  if let h=try? FileHandle(forWritingTo:f){h.seekToEndOfFile();h.write(line.data(using:.utf8)!);try? h.close()}
+  else{try? line.data(using:.utf8)!.write(to:f)}
+ }
+}
 func packet(_ s:CMSampleBuffer)->Data? {
  guard let block=s.dataBuffer,let desc=s.formatDescription else{return nil}
  var data=Data()
@@ -46,8 +58,10 @@ func packet(_ s:CMSampleBuffer)->Data? {
 final class VideoDatagrams {
  let fd:Int32
  let prefix:Data
+ let group:Int
  var sequence:UInt32=0
- init?(_ tcp:Int32,_ tag:Data){
+ init?(_ tcp:Int32,_ tag:Data,group:Int=8){
+  self.group=group
   var local=sockaddr_in(),peer=sockaddr_in()
   var len=socklen_t(MemoryLayout<sockaddr_in>.size)
   let n=len
@@ -62,6 +76,10 @@ final class VideoDatagrams {
  deinit{Darwin.close(fd)}
  func push(_ data:Data,_ permit:Permit)->Bool{
   let mtu=1160
+  // Pace datagrams evenly instead of bursting a whole group, so Wi-Fi queues stay shallow.
+  let pace:UInt64=250_000
+  var next=DispatchTime.now().uptimeNanoseconds
+  var burst=2
   guard data.count<=8388608 else{return false}
   sequence &+= 1
   var header=prefix
@@ -72,15 +90,24 @@ final class VideoDatagrams {
   packet.replaceSubrange(0..<16,with:header)
   func emit(_ ix:Int,_ count:Int)->Bool{
    packet[16]=UInt8(ix>>8);packet[17]=UInt8(ix&255)
+   let now=DispatchTime.now().uptimeNanoseconds
+   if burst>0{burst-=1;next=now}
+   else if now<next{
+    var req=timespec(tv_sec:0,tv_nsec:Int(next-now))
+    nanosleep(&req,nil)
+   }
    guard permit.valid else{return false}
-   return packet.withUnsafeBytes{Darwin.send(fd,$0.baseAddress!,20+count,0)==20+count}
+   let ok=packet.withUnsafeBytes{Darwin.send(fd,$0.baseAddress!,20+count,0)==20+count}
+   next=max(next,DispatchTime.now().uptimeNanoseconds)+pace
+   return ok
   }
   if data.isEmpty{return emit(0,0)}
   let count=(data.count+mtu-1)/mtu
   return data.withUnsafeBytes{(raw:UnsafeRawBufferPointer)->Bool in
-   for first in stride(from:0,to:count,by:8){
+   let g=group
+   for first in stride(from:0,to:count,by:g){
     var parity=[UInt64](repeating:0,count:mtu/8)
-    let end=min(first+8,count)
+    let end=min(first+g,count)
     for i in first..<end{
      let length=min(mtu,data.count-i*mtu)
      packet.withUnsafeMutableBytes{(dest:UnsafeMutableRawBufferPointer) in
@@ -93,8 +120,7 @@ final class VideoDatagrams {
     }
     if count>1{
      parity.withUnsafeBytes{packet.replaceSubrange(20..<(20+mtu),with:$0)}
-     if !emit(0x8000+first/8,mtu){return false}
-     if end<count{usleep(350)}
+     if !emit(0x8000+first/g,mtu){return false}
     }
    }
    return true
@@ -104,10 +130,11 @@ final class VideoDatagrams {
 
 final class Session:NSObject,SCStreamOutput,SCStreamDelegate {
  let permit=Permit()
- var checkingPath=false,startedCapture=false
+ var checkingPath=false,startedCapture=false,failures=0
  var pathTimer:DispatchSourceTimer?
  func trip(_ reason:String){
   guard current===self else{return}
+  diag("TRIP: "+reason)
   permit.stop()
   prefs.set(true,forKey:"guardPaused")
   close("流量保护 · "+reason)
@@ -124,10 +151,20 @@ final class Session:NSObject,SCStreamOutput,SCStreamDelegate {
   let start=DispatchTime.now().uptimeNanoseconds
   DispatchQueue.global(qos:.utility).async{[weak self] in
    let error=DirectGuard.check(local:parts[0],peer:parts[1],id:id)
+   let ms=Int((DispatchTime.now().uptimeNanoseconds-start)/1_000_000)
    queue.async{[weak self] in
     guard let s=self,current===s else{return}
     s.checkingPath=false
-    if let error=error{s.trip(error);return}
+    diag("guard \(error ?? "ok") \(ms)ms failures=\(s.failures) valid=\(s.permit.valid) started=\(s.startedCapture)")
+    if let error=error{
+     if error.hasPrefix("Clash 命中"){s.trip(error);return}
+     s.failures+=1
+     if s.failures>=2{s.trip(error);return}
+     // Transient failure: retry shortly instead of pausing.
+     queue.asyncAfter(deadline:.now()+1.5){[weak s] in s?.inspect()}
+     return
+    }
+    s.failures=0
     if s.startedCapture && !s.permit.valid{s.trip("检查超时");return}
     s.permit.renew(start)
     guard s.permit.valid else{s.trip("检查超时");return}
@@ -137,6 +174,7 @@ final class Session:NSObject,SCStreamOutput,SCStreamDelegate {
  }
  let conn:Link
  var udp:VideoDatagrams?,forceIDR=false,lastIDR=Date.distantPast
+ var bitrate=18_000_000
  var enc:VTCompressionSession?,cap:SCStream?,pending=0,active=false
  var timer:DispatchSourceTimer?,last=Date(),began=Date()
  var challenge=Data((0..<32).map{_ in UInt8.random(in:0...255)})
@@ -147,14 +185,19 @@ final class Session:NSObject,SCStreamOutput,SCStreamDelegate {
    guard let s=self,current===s else{return}
    guard let data=data else{s.close();return}
    let key=SymmetricKey(data:token)
-   if HMAC<SHA256>.isValidAuthenticationCode(data,authenticating:s.challenge+Data([85,49]),using:key){
-    guard let u=VideoDatagrams(s.conn.fd,Data(s.challenge.prefix(8))) else{s.close();return}
+   let okU2=HMAC<SHA256>.isValidAuthenticationCode(data,authenticating:s.challenge+Data([85,50]),using:key)
+   let okT2=HMAC<SHA256>.isValidAuthenticationCode(data,authenticating:s.challenge+Data([84,50]),using:key)
+   let okU1=HMAC<SHA256>.isValidAuthenticationCode(data,authenticating:s.challenge+Data([85,49]),using:key)
+   let okT1=HMAC<SHA256>.isValidAuthenticationCode(data,authenticating:s.challenge+Data([84,49]),using:key)
+   diag("handshake U2=\(okU2) T2=\(okT2) U1=\(okU1) T1=\(okT1)")
+   if okU2||okU1{
+    guard let u=VideoDatagrams(s.conn.fd,Data(s.challenge.prefix(8)),group:okU2 ? 4:8) else{s.close("udp init failed");return}
     s.udp=u
-   }else if !HMAC<SHA256>.isValidAuthenticationCode(data,authenticating:s.challenge+Data([84,49]),using:key){s.close("请确认 Windows 已升级到 3.1 并使用同一配对文件");return}
+   }else if !okT2 && !okT1{s.close("请确认 Windows 已升级到 3.1 并使用同一配对文件");return}
    s.active=true
    s.control()
    let poll=DispatchSource.makeTimerSource(queue:queue);s.pathTimer=poll
-   poll.schedule(deadline:.now(),repeating:.milliseconds(700))
+   poll.schedule(deadline:.now(),repeating:.milliseconds(5000))
    poll.setEventHandler{[weak s] in s?.inspect()};poll.resume()
   }
   let t=DispatchSource.makeTimerSource(queue:queue);timer=t
@@ -168,15 +211,27 @@ final class Session:NSObject,SCStreamOutput,SCStreamDelegate {
  func control(){
   conn.receive(1){[weak self] b in
    guard let s=self,current===s else{return}
-   guard s.udp != nil,b?.first==75 else{s.close();return}
-   if Date().timeIntervalSince(s.lastIDR)>0.15{s.forceIDR=true;s.lastIDR=Date()}
+   guard s.udp != nil,let v=b?.first else{s.close();return}
+   if v==75{
+    if Date().timeIntervalSince(s.lastIDR)>0.15{s.forceIDR=true;s.lastIDR=Date()}
+   }else if v<=2{
+    s.setBitrate(v==0 ? 18_000_000 : v==1 ? 12_000_000 : 8_000_000)
+   }else{s.close();return}
    s.control()
   }
+ }
+ func setBitrate(_ bps:Int){
+  diag("bitrate -> \(bps)")
+  bitrate=bps
+  guard let e=enc else{return}
+  VTSessionSetProperty(e,key:kVTCompressionPropertyKey_AverageBitRate,value:NSNumber(value:bps))
+  let limits=[Double(bps)*1.5/8.0,1.0] as NSArray
+  VTSessionSetProperty(e,key:kVTCompressionPropertyKey_DataRateLimits,value:limits as CFArray)
  }
  func write(_ frame:Data){
   guard current===self else{return}
   guard permit.valid else{trip("授权已过期");return}
-  if pending>14{close("网络积压，等待重连");return}
+  if pending>24{close("网络积压，等待重连");return}
   last=Date();pending+=1
   if let u=udp{
    conn.writer.async{[weak self] in
@@ -199,13 +254,15 @@ final class Session:NSObject,SCStreamOutput,SCStreamDelegate {
  }
  func close(_ reason:String="已就绪，等待 Windows 全屏 UU"){
   guard current===self else{return}
+  diag("close: "+reason)
   permit.stop();pathTimer?.cancel();current=nil;timer?.cancel();conn.cancel();udp=nil
   cap?.stopCapture(completionHandler:{_ in});cap=nil
   if let e=enc{VTCompressionSessionInvalidate(e);enc=nil}
   display(reason)
  }
  func capture(){
-  guard CGPreflightScreenCaptureAccess() else{close("请从 SL 菜单授权屏幕录制");return}
+  guard CGPreflightScreenCaptureAccess() else{diag("capture permission denied");close("请从 SL 菜单授权屏幕录制");return}
+  diag("capture start")
   SCShareableContent.getExcludingDesktopWindows(false,onScreenWindowsOnly:true){[weak self] content,_ in
    queue.async{[weak self] in
     guard let s=self,current===s else{return}
@@ -233,7 +290,7 @@ final class Session:NSObject,SCStreamOutput,SCStreamDelegate {
   let spec=[kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:true,kVTVideoEncoderSpecification_EnableLowLatencyRateControl:fast] as CFDictionary
   guard VTCompressionSessionCreate(allocator:nil,width:2560,height:1440,codecType:kCMVideoCodecType_H264,encoderSpecification:spec,imageBufferAttributes:nil,compressedDataAllocator:nil,outputCallback:nil,refcon:nil,compressionSessionOut:&enc)==0,let e=enc else{return false}
 
-  let settings:[CFString:Any]=[kVTCompressionPropertyKey_RealTime:true,kVTCompressionPropertyKey_AllowFrameReordering:false,kVTCompressionPropertyKey_ProfileLevel:kVTProfileLevel_H264_High_AutoLevel,kVTCompressionPropertyKey_AverageBitRate:18000000,kVTCompressionPropertyKey_ExpectedFrameRate:60,kVTCompressionPropertyKey_MaxKeyFrameInterval:60]
+  let settings:[CFString:Any]=[kVTCompressionPropertyKey_RealTime:true,kVTCompressionPropertyKey_AllowFrameReordering:false,kVTCompressionPropertyKey_ProfileLevel:kVTProfileLevel_H264_High_AutoLevel,kVTCompressionPropertyKey_AverageBitRate:bitrate,kVTCompressionPropertyKey_DataRateLimits:[Double(bitrate)*1.5/8.0,1.0] as [Any],kVTCompressionPropertyKey_ExpectedFrameRate:60,kVTCompressionPropertyKey_MaxKeyFrameInterval:240]
   return VTSessionSetProperties(e,propertyDictionary:settings as CFDictionary)==0 && VTCompressionSessionPrepareToEncodeFrames(e)==0
  }
  func stream(_ stream:SCStream,didStopWithError error:Error){queue.async{[weak self] in self?.close()}}
@@ -432,7 +489,10 @@ menu.delegate=delegate;status.button?.title="SL";status.menu=menu
 message="登录 Tailscale 后点刷新设备列表"
 let monitor=NWPathMonitor()
 monitor.pathUpdateHandler={_ in
- queue.async{if let s=current,s.startedCapture{s.trip("网络路径发生变化")}}
+ diag("NWPathMonitor update")
+ // A path update can be benign (route attributes, Tailscale activity); force an immediate
+ // re-verification instead of pausing. A real path problem makes the check fail and trip.
+ queue.async{if let s=current,s.startedCapture{s.inspect()}}
  DispatchQueue.main.async{networkChanged()}
 }
 monitor.start(queue:DispatchQueue.global(qos:.utility))

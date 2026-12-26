@@ -299,7 +299,7 @@ static int stream(SOCKET s,LONG g){
  stage(3);BYTE challenge[34],mac[32];if(!readall(s,challenge,32,g))return 9;
  Udp udp;
  bool fast=!manualTCP&&GetTickCount64()>=noUDP&&udp.setup(s,challenge);
- transport=fast?2:1;challenge[32]=fast?85:84;challenge[33]=49;
+ transport=fast?2:1;challenge[32]=fast?85:84;challenge[33]=50;
  BCRYPT_ALG_HANDLE alg;
  if(BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,NULL,BCRYPT_ALG_HANDLE_HMAC_FLAG)!=0)return 10;
  NTSTATUS result=BCryptHash(alg,secret,32,challenge,34,mac,32);BCryptCloseAlgorithmProvider(alg,0);
@@ -316,7 +316,7 @@ static int stream(SOCKET s,LONG g){
   DWORD n;
   if(fast){
    if(!udp.readFrame(s,g,data,n,resync,start)){
-    if(generation==g)noUDP=GetTickCount64()+120000;
+    if(generation==g)noUDP=GetTickCount64()+30000;
     return 4;
    }
   }else{if(!readall(s,(BYTE*)&n,4,g))return seen?4:7;n=ntohl(n);}
@@ -494,7 +494,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
   AppendMenuW(menu,MF_GRAYED,0,info);
   swprintf(info,200,L"修复 %ld 包 · 丢失 %ld 帧 · 图形状态 %08lX",repairsTotal,lossTotal,(unsigned long)gpuReason);
   AppendMenuW(menu,MF_GRAYED,0,info);
-  swprintf(info,200,L"v3.1.0 · 第 %lu 次 · %ls · %llu ms · 绘制 %lu 帧",attempts,steps[phase],target?GetTickCount64()-started:elapsed,drawn);
+  swprintf(info,200,L"v3.2.0 · 第 %lu 次 · %ls · %llu ms · 绘制 %lu 帧",attempts,steps[phase],target?GetTickCount64()-started:elapsed,drawn);
   AppendMenuW(menu,MF_STRING|MF_GRAYED,0,info);
   swprintf(info,200,L"接收 %ld 帧 · 解码重置 %ld 次 · HRESULT %08lX",units,recoveries,(unsigned long)hrCode);
   AppendMenuW(menu,MF_STRING|MF_GRAYED,0,info);
@@ -557,7 +557,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prev,LPWSTR line,int show){
   CoUninitialize();MFShutdown();WSACleanup();
   WCHAR msg[384];
   double seconds=(GetTickCount64()-begin)/1000.0;
-  swprintf(msg,384,L"3.1.0 · %ls · %ls\n2560×1440 · %.1f 秒内解码 %ld 帧 · 平均 %.1f FPS\n此项仅测接收和解码，含连接时间。全屏绘制请看托盘。",rc?texts[rc]:L"持续接收测试完成",steps[phase],seconds,decoded,decoded/(seconds+0.00001));
+  swprintf(msg,384,L"3.2.0 · %ls · %ls\n2560×1440 · %.1f 秒内解码 %ld 帧 · 平均 %.1f FPS\n此项仅测接收和解码，含连接时间。全屏绘制请看托盘。",rc?texts[rc]:L"持续接收测试完成",steps[phase],seconds,decoded,decoded/(seconds+0.00001));
   WCHAR extra[108];swprintf(extra,108,L"\n接收 %ld 帧 · 重置 %ld 次 · HRESULT %08lX",units,recoveries,(unsigned long)hrCode);
   wcscat(msg,extra);
   MessageBoxW(NULL,msg,L"ScreenLink · 接收测试",MB_OK|MB_TOPMOST);
